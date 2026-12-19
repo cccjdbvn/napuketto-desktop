@@ -27,6 +27,7 @@
     <button class="tab" data-tab="logs">日志</button>
     <button class="tab" data-tab="config">配置</button>
     <button class="tab" data-tab="actions">动作台</button>
+    <button class="tab" data-tab="settings">开机与自启</button>
     <div class="tabs-right"><span id="clock" class="muted"></span></div>
   </nav>
 
@@ -135,6 +136,35 @@
         <div class="col">
           <h2>回包</h2>
           <div class="result mono" id="act-result">还没有发过请求。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 开机与自启 -->
+    <section class="panel" id="panel-settings">
+      <div class="split">
+        <div class="col">
+          <h2>开机启动</h2>
+          <label class="check"><input type="checkbox" id="set-launch-at-login" /> 开机自动启动这个桌面端</label>
+          <label class="check"><input type="checkbox" id="set-supervisor-on-launch" /> 桌面端启动时一起拉起 Napuketto</label>
+          <p class="hint" id="set-hint">
+            第一项往 Windows 登录项里登记本程序，登录后自动打开。第二项打开时，桌面端起来就把 Napuketto
+            supervisor 拉起来，账号由 Napuketto 托管；关掉时由桌面端自己拉起「自动运行」开着的号。
+          </p>
+          <div class="form-actions">
+            <button class="btn ghost" id="btn-sup-start">立即启动 Napuketto</button>
+            <button class="btn ghost" id="btn-sup-stop">停止 Napuketto</button>
+          </div>
+          <p class="hint" id="set-supervisor-state">Napuketto 状态：读取中…</p>
+          <div class="result" id="set-result" hidden></div>
+        </div>
+        <div class="col">
+          <h2>账号自动运行</h2>
+          <p class="hint">
+            这里的开关写的是 napuketto.toml 里的 enabled。开着的号，在桌面端或 Napuketto
+            启动时会被自动拉起来；关掉的号不会自动起，但可以手动点「启动」。
+          </p>
+          <div id="set-accounts" class="form"></div>
         </div>
       </div>
     </section>

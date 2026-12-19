@@ -31,6 +31,13 @@ contextBridge.exposeInMainWorld('nap', {
   action: (payload) => ipcRenderer.invoke('action:call', payload),
   pickDataDir: () => ipcRenderer.invoke('app:pickDataDir'),
 
+  launchInfo: () => ipcRenderer.invoke('launch:get'),
+  setLaunchAtLogin: (enabled) => ipcRenderer.invoke('launch:setLogin', enabled),
+  setStartSupervisor: (enabled) => ipcRenderer.invoke('launch:setSupervisor', enabled),
+  startSupervisor: () => ipcRenderer.invoke('launch:startSupervisor'),
+  stopSupervisor: () => ipcRenderer.invoke('launch:stopSupervisor'),
+  onAutoStart: (cb) => ipcRenderer.on('launch:autoStart', (_e, payload) => cb(payload)),
+
   onState: (cb) => ipcRenderer.on('state:changed', (_e, payload) => cb(payload)),
   onLog: (cb) => ipcRenderer.on('log:line', (_e, payload) => cb(payload)),
   onQr: (cb) => ipcRenderer.on('qr:available', (_e, payload) => cb(payload)),

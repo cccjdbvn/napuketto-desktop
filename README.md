@@ -87,6 +87,20 @@ node node_modules/electron/install.js
 
 选账号、选动作（预置了 `get_login_info`、`get_status`、`send_private_msg`、`get_group_msg_history` 等）、填 JSON 参数，直接发到该账号的 OneBot HTTP 端口，回包原样显示，带耗时。
 
+### 开机与自启
+
+三个开关，管的是「谁来拉起谁」。
+
+- **开机自动启动这个桌面端**：往 Windows 登录项（`HKCU\...\CurrentVersion\Run`）里登记本程序。开发态登记的是 `electron.exe "项目目录"`，打包后登记应用本体。每次启动都会按设置重新对齐一次，手动删过注册表也能补回来。
+- **桌面端启动时一起拉起 Napuketto**：桌面端一起来就 detached 拉起 `supervisor`，账号交给 Napuketto 托管；关掉这一项，桌面端就自己逐个拉起「自动运行」开着的号。
+- **每个号是否自动运行**：写的是 `napuketto.toml` 里的 `enabled`。关掉的号不会被自动拉起，但可以手动点「启动」。
+
+页面里还有「立即启动 Napuketto / 停止 Napuketto」两个按钮，以及当前 supervisor 的 PID 和托管了几个号。概览卡片上也能直接切「自启：开/关」，不用切到设置页。
+
+### 掉线重登的二维码
+
+账号掉线、需要重新扫码时，二维码会在桌面窗口中自动弹出，不用去翻 `<数据目录>/<QQ>/cache/qr/qrcode.png`。判断依据是各账号的 `logs/napuketto.log`：出现 `waiting_scan` 就弹，`scanned` 换文案，`logged_in` 自动关掉弹窗。外部实例（不是本应用拉起的号）同样有效；早于本次启动两分钟的旧码不弹，避免开一次程序弹一堆过期二维码。
+
 ## 它和命令行的边界
 
 - **一个账号一个子进程。** 参数等价于 `node <cli> -q <QQ号> --data-dir <数据目录> --no-interactive`。
@@ -111,6 +125,8 @@ node node_modules/electron/install.js
 | `appDir` | Napuketto 本体所在目录 |
 | `dataDir` | 数据目录（账号目录、日志、二维码都在这里） |
 | `configFile` | `napuketto.toml` 的绝对路径 |
+| `launchAtLogin` | 开机自动启动桌面端（界面上改，也会同步写注册表） |
+| `startSupervisorOnLaunch` | 桌面端启动时是否连带拉起 Napuketto supervisor |
 
 ## 开发
 

@@ -68,6 +68,7 @@ $$('.tab').forEach((tab) => {
       if (!state.rawLoaded) loadRawConfig();
     }
     if (name === 'logs') renderLogs();
+    if (name === 'settings') loadLaunchSettings();
   });
 });
 
@@ -90,6 +91,7 @@ function applyState(snapshot) {
   renderBanner(snapshot);
   renderCards(snapshot);
   syncActionAccounts(snapshot);
+  if ($('#panel-settings').classList.contains('active')) renderLaunchAccounts(snapshot);
 }
 
 function renderBanner(snapshot) {
@@ -143,10 +145,18 @@ function statusOf(acc) {
 
 const QR_STATES = ['waiting_scan', 'scanned', 'failed'];
 
+let cardsSig = '';
+
 function renderCards(snapshot) {
   const wrap = $('#accounts');
   const accounts = snapshot.accounts ?? [];
   $('#accounts-empty').hidden = accounts.length > 0;
+  // 每 3 秒一次的广播会重排卡片，把正在点的按钮冲掉；内容没变就跳过重建。
+  const sig = accounts
+    .map((a) => [a.uin, a.running, a.pid, a.loginState, a.enabled, a.starting, a.stopping, a.lastExitCode, statusOf(a).text].join(':'))
+    .join('|');
+  if (sig === cardsSig && wrap.childElementCount) return;
+  cardsSig = sig;
   wrap.innerHTML = '';
 
   for (const acc of accounts) {
@@ -187,6 +197,7 @@ function renderCards(snapshot) {
     else if (acc.loginState === 'scanned') chips.appendChild(el('span', 'tag ok', '已扫码，等确认'));
     else if (acc.loginState === 'failed') chips.appendChild(el('span', 'tag warn', '登录失败'));
     else if (acc.loginState === 'logged_in') chips.appendChild(el('span', 'tag ok', '已登录'));
+    if (acc.enabled === false) chips.appendChild(el('span', 'tag off', '不自动运行'));
     card.appendChild(chips);
 
     const actions = el('div', 'card-actions');
@@ -233,6 +244,18 @@ function renderCards(snapshot) {
       });
       actions.appendChild(qrBtn);
     }
+
+    const autoBtn = el('button', 'btn ghost small', acc.enabled === false ? '自启：关' : '自启：开');
+    autoBtn.title = acc.enabled === false ? '点一下改为随机启动' : '点一下改为不随机启动';
+    autoBtn.addEventListener('click', async () => {
+      autoBtn.disabled = true;
+      const next = acc.enabled === false;
+      const r = await window.nap.patchAccount({ uin: acc.uin, patch: { enabled: next } });
+      if (!r.ok) toast(r.message || '保存失败', 'bad');
+      else toast(r.message || `已${next ? '开启' : '关闭'} ${acc.uin} 的自动运行`, 'ok');
+      await refreshState();
+    });
+    actions.appendChild(autoBtn);
 
     const logBtn = el('button', 'btn ghost small', '日志');
     logBtn.addEventListener('click', () => {
@@ -923,4 +946,102 @@ window.nap.onState((snapshot) => {
   state.logs = history.concat(live);
   renderLogs();
   setInterval(refreshState, 4000);
+  loadLaunchSettings();
 })();
+
+// ── 开机与自启 ────────────────────────────────────────────────────────────────
+
+let launchAccountsSig = '';
+
+function renderLaunchAccounts(snapshot) {
+  const wrap = $('#set-accounts');
+  const accounts = snapshot?.accounts ?? [];
+  // 每次状态广播都重建会把手正在点的复选框冲掉，结构没变就跳过。
+  const sig = accounts.map((a) => `${a.uin}:${a.running ? 1 : 0}:${a.enabled === false ? 0 : 1}`).join('|');
+  if (sig === launchAccountsSig && wrap.childElementCount) return;
+  launchAccountsSig = sig;
+  wrap.innerHTML = '';
+  if (!accounts.length) {
+    wrap.appendChild(el('p', 'hint', '配置里还没有账号。'));
+    return;
+  }
+  for (const acc of accounts) {
+    const row = el('label', 'check');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = acc.enabled !== false;
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      const r = await window.nap.patchAccount({ uin: acc.uin, patch: { enabled: box.checked } });
+      box.disabled = false;
+      if (!r.ok) {
+        box.checked = !box.checked;
+        toast(r.message || '保存失败', 'bad');
+        return;
+      }
+      toast(r.message || '已保存', 'ok');
+      await refreshState();
+    });
+    row.appendChild(box);
+    row.appendChild(el('span', '', ` ${acc.uin}　${acc.running ? '运行中' : '已停止'}`));
+    wrap.appendChild(row);
+  }
+}
+
+async function loadLaunchSettings() {
+  const info = await window.nap.launchInfo();
+  $('#set-launch-at-login').checked = Boolean(info.launchAtLogin);
+  $('#set-supervisor-on-launch').checked = Boolean(info.startSupervisorOnLaunch);
+  const sup = info.supervisor ?? {};
+  $('#set-supervisor-state').textContent = sup.alive
+    ? `Napuketto 状态：正在运行，supervisor PID ${sup.pid}，托管 ${(sup.accounts ?? []).length} 个号`
+    : 'Napuketto 状态：没在运行';
+  const mismatch = Boolean(info.launchAtLogin) !== Boolean(info.registered);
+  $('#set-result').hidden = !mismatch;
+  if (mismatch) {
+    $('#set-result').className = 'result bad';
+    $('#set-result').textContent = `登录项登记状态和设置不一致（设置为${info.launchAtLogin ? '开' : '关'}，注册表里${info.registered ? '已登记' : '没登记'}）。改一次开关就会重新对齐。`;
+  }
+  renderLaunchAccounts(state.snapshot);
+}
+
+$('#set-launch-at-login').addEventListener('change', async (e) => {
+  const r = await window.nap.setLaunchAtLogin(e.target.checked);
+  if (!r.ok) return toast(r.message || '设置失败', 'bad');
+  toast(r.launchAtLogin === r.registered ? `开机启动已${r.launchAtLogin ? '打开' : '关闭'}` : '设置已保存，但注册表没写成功，检查权限', r.launchAtLogin === r.registered ? 'ok' : 'bad');
+  loadLaunchSettings();
+});
+
+$('#set-supervisor-on-launch').addEventListener('change', async (e) => {
+  const r = await window.nap.setStartSupervisor(e.target.checked);
+  if (!r.ok) return toast(r.message || '设置失败', 'bad');
+  toast(r.startSupervisorOnLaunch ? '桌面端启动时会一起拉起 Napuketto' : '桌面端不再自动拉起 Napuketto', 'ok');
+  loadLaunchSettings();
+});
+
+$('#btn-sup-start').addEventListener('click', async () => {
+  const r = await window.nap.startSupervisor();
+  if (!r.ok) return toast(r.message || '启动失败', 'bad');
+  toast(r.already ? 'Napuketto 本来就在跑' : `已拉起 Napuketto，PID ${r.pid}`, 'ok');
+  setTimeout(loadLaunchSettings, 1200);
+  setTimeout(refreshState, 1500);
+});
+
+$('#btn-sup-stop').addEventListener('click', async () => {
+  const r = await window.nap.stopSupervisor();
+  if (!r.ok) return toast(r.message || '停止失败', 'bad');
+  toast('已给 Napuketto 发停止信号', 'ok');
+  setTimeout(loadLaunchSettings, 1500);
+});
+
+window.nap.onAutoStart((payload) => {
+  if (!payload) return;
+  if (payload.mode === 'supervisor') {
+    if (payload.started) toast(`已自动拉起 Napuketto，PID ${payload.pid}`, 'ok');
+    else if (payload.already) toast('Napuketto 已经在跑，跳过自动启动');
+    else if (payload.message) toast(payload.message, 'bad');
+    return;
+  }
+  const started = payload.started ?? [];
+  if (started.length) toast(`已自动启动 ${started.length} 个号：${started.join('、')}`, 'ok');
+});

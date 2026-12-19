@@ -21,6 +21,10 @@ const DEFAULT_SETTINGS = {
   appDir: path.join(NAPUKETTO_ROOT, 'app'),
   dataDir: path.join(NAPUKETTO_ROOT, 'app', '.napuketto'),
   configFile: path.join(NAPUKETTO_ROOT, 'app', 'napuketto.toml'),
+  // 开机启动：桌面应用自己登记到 Windows 登录项。
+  launchAtLogin: false,
+  // 桌面应用起来时顺带拉起 Napuketto supervisor（账号由它托管）。
+  startSupervisorOnLaunch: false,
 };
 
 function loadSettings() {
@@ -402,6 +406,83 @@ async function restartAccount(uin) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ── 开机启动 / 开机拉账号 ─────────────────────────────────────────────────────
+
+/** 开发态是 electron.exe + 应用目录，打包后是应用本体。 */
+function loginItemArgs() {
+  return app.isPackaged ? [] : [app.getAppPath()];
+}
+
+function loginItemRegistered() {
+  try {
+    return Boolean(app.getLoginItemSettings({ path: process.execPath, args: loginItemArgs() }).openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
+function applyLoginItem(enabled) {
+  app.setLoginItemSettings({ openAtLogin: Boolean(enabled), path: process.execPath, args: loginItemArgs() });
+  return loginItemRegistered();
+}
+
+function supervisorInfo() {
+  const sup = readJsonSafe(path.join(settings.dataDir, 'supervisor.json'));
+  if (!sup?.pid) return { pid: null, alive: false, accounts: [] };
+  return { pid: sup.pid, alive: pidAlive(sup.pid), accounts: sup.accounts ?? [] };
+}
+
+/** 拉一个全量 supervisor，账号由 Napuketto 自己托着（detached，不跟桌面端共存亡）。 */
+function startSupervisor() {
+  const info = supervisorInfo();
+  if (info.alive) return { ok: true, already: true, pid: info.pid };
+  if (!fs.existsSync(settings.nodePath)) return { ok: false, message: `找不到 Node 运行时：${settings.nodePath}` };
+  if (!fs.existsSync(cliPath())) return { ok: false, message: `找不到 Napuketto 命令行入口：${cliPath()}` };
+  const child = spawn(settings.nodePath, [cliPath(), '--data-dir', settings.dataDir, '--no-interactive'], {
+    cwd: settings.appDir,
+    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    detached: true,
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  return { ok: true, started: true, pid: child.pid };
+}
+
+/** 配置里 enabled !== false 的号。 */
+function enabledUins() {
+  try {
+    const doc = parseConfig(readConfigRaw()).doc;
+    const list = Array.isArray(doc.accounts) ? doc.accounts : doc.accounts ? [doc.accounts] : [];
+    return list
+      .filter((entry) => entry.enabled !== false)
+      .map((entry) => String(entry.qq ?? entry.uin ?? '').trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** 桌面端启动时把该拉的拉起来：要么交给 supervisor，要么自己起若干个号。 */
+function autoStartOnLaunch() {
+  if (settings.startSupervisorOnLaunch) {
+    const result = startSupervisor();
+    return { mode: 'supervisor', ...result };
+  }
+  const started = [];
+  const skipped = [];
+  for (const uin of enabledUins()) {
+    if (foreignOwner(uin)) {
+      skipped.push(uin);
+      continue;
+    }
+    const result = startAccount(uin);
+    if (result.ok) started.push(uin);
+    else skipped.push(uin);
+  }
+  return { mode: 'app', ok: true, started, skipped };
+}
+
 function pidAlive(pid) {
   if (!pid || Number.isNaN(pid)) return false;
   try {
@@ -484,6 +565,7 @@ function normalizeAccounts(doc) {
     const ws = Array.isArray(ob.wsServers) ? ob.wsServers : [];
     return {
       uin,
+      enabled: entry.enabled !== false,
       hasOneBot: Boolean(entry.onebot11),
       token: ob.token ?? '',
       httpPort: http[0]?.port ?? null,
@@ -809,6 +891,41 @@ ipcMain.handle('app:state', () => collectState());
 
 ipcMain.handle('app:settings', () => settings);
 
+// ── 开机启动设置 ──────────────────────────────────────────────────────────────
+
+ipcMain.handle('launch:get', () => ({
+  launchAtLogin: Boolean(settings.launchAtLogin),
+  startSupervisorOnLaunch: Boolean(settings.startSupervisorOnLaunch),
+  registered: loginItemRegistered(),
+  execPath: process.execPath,
+  supervisor: supervisorInfo(),
+}));
+
+ipcMain.handle('launch:setLogin', (_e, enabled) => {
+  settings.launchAtLogin = Boolean(enabled);
+  saveSettings(settings);
+  const registered = applyLoginItem(settings.launchAtLogin);
+  return { ok: true, launchAtLogin: settings.launchAtLogin, registered };
+});
+
+ipcMain.handle('launch:setSupervisor', (_e, enabled) => {
+  settings.startSupervisorOnLaunch = Boolean(enabled);
+  saveSettings(settings);
+  return { ok: true, startSupervisorOnLaunch: settings.startSupervisorOnLaunch };
+});
+
+ipcMain.handle('launch:startSupervisor', () => startSupervisor());
+ipcMain.handle('launch:stopSupervisor', () => {
+  const info = supervisorInfo();
+  if (!info.alive) return { ok: false, message: 'Napuketto 现在没在跑' };
+  try {
+    process.kill(info.pid);
+    return { ok: true, pid: info.pid };
+  } catch (error) {
+    return { ok: false, message: `停不掉：${error.message}` };
+  }
+});
+
 ipcMain.handle('app:openPath', (_e, target) => {
   const map = { data: settings.dataDir, app: settings.appDir, config: settings.configFile };
   const resolved = map[target] ?? target;
@@ -1116,6 +1233,7 @@ ipcMain.handle('cfg:patchAccount', async (_e, { uin, patch } = {}) => {
     }
     if (source.httpEnabled !== undefined) clean.httpEnabled = Boolean(source.httpEnabled);
     if (source.wsEnabled !== undefined) clean.wsEnabled = Boolean(source.wsEnabled);
+    if (source.enabled !== undefined) clean.enabled = Boolean(source.enabled);
 
     text = tomlEdit.patchAccount(text, qq, clean);
     const result = await commitConfig(text);
@@ -1127,7 +1245,17 @@ ipcMain.handle('cfg:patchAccount', async (_e, { uin, patch } = {}) => {
     );
     pushLog(qq, `[${nowTime()}] INFO (desktop/${process.pid}): 配置已更新${needsRestart ? '，重启后生效' : ''}`);
     broadcast('state:changed', collectState());
-    return { ...result, uin: qq, needsRestart, message: `已保存${needsRestart ? '，重启这个账号后生效' : ''}` };
+    const onlyEnabled = clean.enabled !== undefined && !needsRestart;
+    return {
+      ...result,
+      uin: qq,
+      needsRestart,
+      message: onlyEnabled
+        ? clean.enabled
+          ? '已标记为自动运行，下次启动桌面端或 Napuketto 时自动拉起'
+          : '已取消自动运行，下次启动不会再自动拉起（当前进程不受影响）'
+        : `已保存${needsRestart ? '，重启这个账号后生效' : ''}`,
+    };
   } catch (error) {
     return { ok: false, message: error.message };
   }
@@ -1164,10 +1292,26 @@ if (!gotLock) {
   app.whenReady().then(() => {
     createWindow();
     createTray();
+    // 注册表里的开机项每次启动都跟设置对齐，防止手动改过之后不一致。
+    try {
+      applyLoginItem(settings.launchAtLogin);
+    } catch {
+      /* 没有写注册表权限时不影响使用 */
+    }
     setInterval(() => {
       if (mainWindow && mainWindow.isVisible()) broadcast('state:changed', collectState());
     }, 3000);
     setInterval(pollQr, 1500);
+    // 等窗口就绪再拉账号，前端才好提示。
+    setTimeout(() => {
+      try {
+        const result = autoStartOnLaunch();
+        broadcast('launch:autoStart', result);
+        broadcast('state:changed', collectState());
+      } catch {
+        /* 自动拉起失败不阻塞界面 */
+      }
+    }, 1500);
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
