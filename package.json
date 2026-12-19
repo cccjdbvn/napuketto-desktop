@@ -1,0 +1,27 @@
+{
+  "name": "napuketto-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Napuketto 的可视化桌面控制台：多号启停、扫码登录、实时日志、配置增删改、OneBot 动作调试",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "napuketto",
+    "onebot",
+    "qq",
+    "electron",
+    "desktop"
+  ],
+  "dependencies": {
+    "@iarna/toml": "^2.2.5"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  }
+}

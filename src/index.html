@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://q1.qlogo.cn https://q2.qlogo.cn; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Napuketto 控制台</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"></div>
+      <div class="brand-text">
+        <h1>Napuketto 控制台</h1>
+        <p id="brand-sub">正在读取配置…</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn ghost" id="btn-open-data">数据目录</button>
+      <button class="btn primary" id="btn-start-all">全部启动</button>
+      <button class="btn danger" id="btn-stop-all">全部停止</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="overview">概览</button>
+    <button class="tab" data-tab="logs">日志</button>
+    <button class="tab" data-tab="config">配置</button>
+    <button class="tab" data-tab="actions">动作台</button>
+    <div class="tabs-right"><span id="clock" class="muted"></span></div>
+  </nav>
+
+  <main>
+    <!-- 概览 -->
+    <section class="panel active" id="panel-overview">
+      <div class="banner" id="banner" hidden></div>
+      <div class="accounts" id="accounts"></div>
+      <p class="empty" id="accounts-empty" hidden>配置里还没有账号。去「配置」标签页里加一个。</p>
+    </section>
+
+    <!-- 日志 -->
+    <section class="panel" id="panel-logs">
+      <div class="toolbar">
+        <div class="chips" id="log-account-chips"></div>
+        <div class="spacer"></div>
+        <div class="chips" id="log-level-chips">
+          <button class="chip on" data-level="ALL">全部</button>
+          <button class="chip" data-level="INFO">INFO</button>
+          <button class="chip" data-level="WARN">WARN</button>
+          <button class="chip" data-level="ERROR">ERROR</button>
+        </div>
+        <input class="input" id="log-search" placeholder="搜关键字" />
+        <label class="check"><input type="checkbox" id="log-autoscroll" checked /> 跟随</label>
+        <button class="btn ghost" id="btn-log-clear">清屏</button>
+        <span class="hint-inline">实时流只对本应用拉起的账号有效；外部实例只看得到磁盘上的历史</span>
+      </div>
+      <div class="logview" id="logview"></div>
+    </section>
+
+    <!-- 配置 -->
+    <section class="panel" id="panel-config">
+      <div class="split">
+        <div class="col">
+          <div class="col-head">
+            <h2>账号设置</h2>
+            <button class="btn primary small" id="btn-add-account">＋ 添加账号</button>
+          </div>
+          <p class="hint">表单保存只改对应账号的那几行，注释和其它内容原样保留。</p>
+          <div id="config-form" class="form"></div>
+          <div class="form-row">
+            <label>数据目录</label>
+            <div class="inline">
+              <input class="input wide" id="cfg-dataDir" />
+              <button class="btn ghost" id="btn-pick-dataDir">选</button>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="btn-save-form">校验并保存表单</button>
+          </div>
+          <div class="result" id="form-result" hidden></div>
+        </div>
+        <div class="col">
+          <h2>高级编辑</h2>
+          <p class="hint" id="cfg-path">napuketto.toml</p>
+          <textarea class="code" id="cfg-raw" spellcheck="false"></textarea>
+          <div class="form-actions">
+            <button class="btn ghost" id="btn-validate">只校验</button>
+            <button class="btn primary" id="btn-save-raw">校验并保存</button>
+            <button class="btn ghost" id="btn-reload-raw">重新读取</button>
+          </div>
+          <div class="result" id="raw-result" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 动作台 -->
+    <section class="panel" id="panel-actions">
+      <div class="split">
+        <div class="col">
+          <h2>发一个 OneBot 动作</h2>
+          <div class="form-row">
+            <label>账号</label>
+            <select class="input" id="act-uin"></select>
+          </div>
+          <div class="form-row">
+            <label>动作</label>
+            <select class="input" id="act-preset">
+              <option value="get_login_info">get_login_info　取登录信息</option>
+              <option value="get_status">get_status　运行状态</option>
+              <option value="get_version_info">get_version_info　版本</option>
+              <option value="get_friend_list">get_friend_list　好友列表</option>
+              <option value="get_group_list">get_group_list　群列表</option>
+              <option value="get_group_info">get_group_info　群信息</option>
+              <option value="get_stranger_info">get_stranger_info　账号资料</option>
+              <option value="send_private_msg">send_private_msg　发私聊</option>
+              <option value="send_group_msg">send_group_msg　发群聊</option>
+              <option value="get_friend_msg_history">get_friend_msg_history　私聊记录</option>
+              <option value="get_group_msg_history">get_group_msg_history　群聊记录</option>
+              <option value="__custom__">自定义动作名…</option>
+            </select>
+          </div>
+          <div class="form-row" id="row-custom-action" hidden>
+            <label>自定义</label>
+            <input class="input" id="act-custom" placeholder="比如 set_group_whole_ban" />
+          </div>
+          <div class="form-row column">
+            <label>参数（JSON）</label>
+            <textarea class="code small" id="act-params" spellcheck="false">{}</textarea>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="btn-send-action">发送</button>
+            <button class="btn ghost" id="btn-fill-sample">填示例参数</button>
+          </div>
+        </div>
+        <div class="col">
+          <h2>回包</h2>
+          <div class="result mono" id="act-result">还没有发过请求。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="qr-modal" hidden>
+    <div class="modal-card">
+      <button class="modal-close" id="qr-close">×</button>
+      <h3 id="qr-title">扫码登录</h3>
+      <p class="hint" id="qr-hint">用手机 QQ 扫这个码。登录成功后窗口会自动关掉。</p>
+      <div class="qr-wrap"><img id="qr-img" alt="登录二维码" /></div>
+      <button class="btn ghost" id="qr-open-file">打开二维码文件所在目录</button>
+    </div>
+  </div>
+
+  <div class="modal" id="detail-modal" hidden>
+    <div class="modal-card wide">
+      <button class="modal-close" id="detail-close">×</button>
+      <div class="detail-head">
+        <img class="avatar" id="detail-avatar" alt="" referrerpolicy="no-referrer" />
+        <div class="detail-id">
+          <div class="uin" id="detail-uin">—</div>
+          <div class="meta" id="detail-meta">—</div>
+        </div>
+        <div class="status" id="detail-status"><span class="dot"></span><span>—</span></div>
+      </div>
+
+      <div class="detail-actions">
+        <button class="btn primary small" id="detail-start">启动</button>
+        <button class="btn danger small" id="detail-stop">停止</button>
+        <button class="btn ghost small" id="detail-restart">重启</button>
+        <button class="btn ghost small" id="detail-logs">看日志</button>
+        <button class="btn ghost small danger-text" id="detail-delete">删除账号</button>
+      </div>
+
+      <h3 class="detail-title">协议与端口</h3>
+      <div class="form">
+        <div class="form-row">
+          <label>OneBot 访问令牌</label>
+          <input class="input" id="det-token" />
+        </div>
+        <div class="grid2">
+          <div class="form-row">
+            <label>HTTP 端口</label>
+            <input class="input" id="det-http" type="number" />
+          </div>
+          <div class="form-row">
+            <label>WS 端口</label>
+            <input class="input" id="det-ws" type="number" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>启用</label>
+          <div class="inline">
+            <label class="check"><input type="checkbox" id="det-http-on" />HTTP</label>
+            <label class="check"><input type="checkbox" id="det-ws-on" />WS</label>
+          </div>
+        </div>
+      </div>
+
+      <h3 class="detail-title">消息行为</h3>
+      <div class="form">
+        <div class="grid2">
+          <div class="form-row">
+            <label>心跳间隔（毫秒）</label>
+            <input class="input" id="det-heartbeat" type="number" />
+          </div>
+          <div class="form-row">
+            <label>消息格式</label>
+            <select class="input" id="det-format">
+              <option value="array">array（分段）</option>
+              <option value="string">string（CQ 码）</option>
+            </select>
+          </div>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="det-report" />
+          <span>上报自己发的消息（reportSelfMessage）</span>
+        </label>
+      </div>
+
+      <div class="result" id="detail-result" hidden></div>
+      <div class="form-actions">
+        <button class="btn primary" id="detail-save">保存配置</button>
+        <button class="btn ghost" id="detail-cancel">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="add-modal" hidden>
+    <div class="modal-card">
+      <button class="modal-close" id="add-close">×</button>
+      <h3>添加一个 QQ 账号</h3>
+      <p class="hint">加进 napuketto.toml 之后，回到概览点「启动」，用手机扫码登录。</p>
+      <div class="form">
+        <div class="form-row">
+          <label>QQ 号</label>
+          <input class="input" id="add-uin" placeholder="例如 10001" inputmode="numeric" />
+        </div>
+        <div class="form-row">
+          <label>访问令牌</label>
+          <input class="input" id="add-token" placeholder="留空就自动生成一个" />
+        </div>
+        <div class="form-row">
+          <label>HTTP 端口</label>
+          <input class="input" id="add-http" placeholder="留空就自动挑一对空闲端口" inputmode="numeric" />
+        </div>
+        <div class="form-row">
+          <label>WS 端口</label>
+          <input class="input" id="add-ws" placeholder="留空就自动跟着 HTTP 端口往后一个" inputmode="numeric" />
+        </div>
+      </div>
+      <div class="result" id="add-result" hidden></div>
+      <div class="form-actions">
+        <button class="btn primary" id="add-confirm">加入配置</button>
+        <button class="btn ghost" id="add-cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="del-modal" hidden>
+    <div class="modal-card">
+      <button class="modal-close" id="del-close">×</button>
+      <h3 id="del-title">删掉这个账号？</h3>
+      <p class="hint" id="del-hint">只从 napuketto.toml 里移除，登录状态和数据目录都会留着。</p>
+      <div class="form-row" id="del-replace-row" hidden>
+        <label>换成新号（必填）</label>
+        <input class="input" id="del-replacement" placeholder="填一个新 QQ 号，旧的删掉、新的同一刻加进来" inputmode="numeric" />
+      </div>
+      <label class="check-row">
+        <input type="checkbox" id="del-data" />
+        <span>连数据目录一起删（聊天缓存、登录态都会没，下次要重新扫码）</span>
+      </label>
+      <div class="result" id="del-result" hidden></div>
+      <div class="form-actions">
+        <button class="btn danger" id="del-confirm">确认删除</button>
+        <button class="btn ghost" id="del-cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

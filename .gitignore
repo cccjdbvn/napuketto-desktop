@@ -1,0 +1,20 @@
+# 依赖
+node_modules/
+
+# 本机路径、令牌等私有设置。仓库里只放 settings.example.json。
+settings.json
+
+# 冒烟/演示时用的临时目录
+.demo/
+.demo-data/
+.napuketto/
+
+# 手工留下的改前备份
+*.bak
+*.bak-*
+
+# 系统与日志噪音
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
