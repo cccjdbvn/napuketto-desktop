@@ -483,8 +483,7 @@ function supervisorInfo() {
 }
 
 /** 拉一个全量 supervisor，账号由 Napuketto 自己托着（detached，不跟桌面端共存亡）。 */
-function startSupervisor() {
-  const info = supervisorInfo();
+async function startSupervisor() {  const info = supervisorInfo();
   if (info.alive) return { ok: true, already: true, pid: info.pid };
   const ownRunning = collectState().accounts.filter((a) => a.ownedByApp && a.running);
   if (ownRunning.length) {
@@ -496,15 +495,26 @@ function startSupervisor() {
   }
   if (!fs.existsSync(settings.nodePath)) return { ok: false, message: `找不到 Node 运行时：${settings.nodePath}` };
   if (!fs.existsSync(cliPath())) return { ok: false, message: `找不到 Napuketto 命令行入口：${cliPath()}` };
-  const child = spawn(settings.nodePath, [cliPath(), '--data-dir', settings.dataDir, '--no-interactive'], {
+  // 借 cmd 的 start 把 supervisor 放到进程树外面：桌面端被整树结束（任务管理器「结束进程树」、
+  // 关掉控制台宿主）时，supervisor 和账号不会跟着一起没。
+  // 参数整条拼好再交给 cmd，走 windowsVerbatimArguments，避免 Node 再套一层引号把路径弄坏。
+  const inner = `start "" /b "${settings.nodePath}" "${cliPath()}" --data-dir "${settings.dataDir}" --no-interactive`;
+  const child = spawn(process.env.ComSpec || 'cmd.exe', [`/d /s /c "${inner}"`], {
     cwd: settings.appDir,
     env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
-    detached: true,
+    windowsVerbatimArguments: true,
     windowsHide: true,
     stdio: 'ignore',
   });
   child.unref();
-  return { ok: true, started: true, pid: child.pid };
+  // cmd 自己会立刻退出，真正的 supervisor PID 从 supervisor.json 里读，这里等它落盘。
+  let waited = 0;
+  while (!supervisorInfo().alive && waited < 6000) {
+    await sleep(300);
+    waited += 300;
+  }
+  const started = supervisorInfo();
+  return { ok: true, started: true, pid: started.pid ?? child.pid };
 }
 
 /** 配置里 enabled !== false 的号。 */
@@ -522,9 +532,9 @@ function enabledUins() {
 }
 
 /** 桌面端启动时把该拉的拉起来：要么交给 supervisor，要么自己起若干个号。 */
-function autoStartOnLaunch() {
+async function autoStartOnLaunch() {
   if (settings.startSupervisorOnLaunch) {
-    const result = startSupervisor();
+    const result = await startSupervisor();
     return { mode: 'supervisor', ...result };
   }
   const started = [];
@@ -1391,9 +1401,9 @@ if (!gotLock) {
     }, 3000);
     setInterval(pollQr, 1500);
     // 等窗口就绪再拉账号，前端才好提示。
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        const result = autoStartOnLaunch();
+        const result = await autoStartOnLaunch();
         broadcast('launch:autoStart', result);
         broadcast('state:changed', collectState());
       } catch {

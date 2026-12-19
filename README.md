@@ -42,6 +42,10 @@ node node_modules/electron/install.js
 
 关窗口默认只是收进托盘，账号继续在后台跑。要彻底退出用托盘菜单里的「退出」，或者把「关窗行为」里的开关关掉，之后点 × 就直接退出。
 
+桌面快捷方式可以自己建：目标填 `node_modules\electron\dist\electron.exe`，参数填应用目录（`"F:\Napuketto\desktop"`），图标用仓库里的 `build/napuketto.ico`（和窗口、托盘同一个蓝圈，脚本现算出来的，不是外挂素材）。
+
+**supervisor 是借 `cmd /c start` 拉起来的，故意放在桌面端的进程树外面。** 这样在任务管理器里「结束进程树」、或者误关了外层控制台，`supervisor` 和它托着的 QQ 号照样活；重新打开桌面端会认到现有的 supervisor，不会再造第二个。
+
 ## 功能
 
 ### 关窗行为
