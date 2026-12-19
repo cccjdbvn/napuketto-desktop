@@ -99,32 +99,61 @@ function applyState(snapshot) {
   if ($('#panel-settings').classList.contains('active')) renderLaunchAccounts(snapshot);
 }
 
+let bannerDismissedSig = null;
+
 function renderBanner(snapshot) {
   const banner = $('#banner');
   const sup = snapshot.supervisor;
   const ownedCount = (snapshot.accounts ?? []).filter((a) => a.ownedByApp).length;
   const externalCount = (snapshot.accounts ?? []).filter((a) => a.external).length;
+  const sig = `${sup?.pid ?? 0}|${externalCount}`;
+  if (bannerDismissedSig !== null && bannerDismissedSig !== sig) bannerDismissedSig = null;
 
   if (sup && sup.alive && externalCount > 0) {
+    if (bannerDismissedSig === sig) {
+      banner.hidden = true;
+      return;
+    }
     banner.hidden = false;
     banner.innerHTML = '';
     banner.appendChild(el('span', '', `检测到外部实例：supervisor ${sup.pid}，另有 ${externalCount} 个账号被别的进程占着。本应用要接管得先把它们停掉。`));
     const btn = el('button', 'btn small primary', '接管：停掉再接管');
     btn.addEventListener('click', async () => {
-      await window.nap.stopAll();
-      await new Promise((r) => setTimeout(r, 1600));
-      const result = await window.nap.startAll();
-      const failed = result.filter((r) => !r.ok);
-      toast(failed.length ? `接管完成，${failed.length} 个号没起来` : '接管完成', failed.length ? 'bad' : 'ok');
+      btn.disabled = true;
+      btn.textContent = '正在停…';
+      const result = await window.nap.takeoverAll();
+      if (!result.ok) {
+        toast(result.message || '接管失败', 'bad');
+        btn.disabled = false;
+        btn.textContent = '接管：停掉再接管';
+        refreshState();
+        return;
+      }
+      const failed = (result.results ?? []).filter((r) => !r.ok);
+      toast(failed.length ? `接管完成，${failed.length} 个号没起来` : '接管完成，账号现在归桌面端管', failed.length ? 'bad' : 'ok');
+      setTimeout(refreshState, 800);
     });
     banner.appendChild(btn);
+    const close = el('button', 'btn ghost small banner-close', '×');
+    close.title = '先收起这条提示';
+    close.addEventListener('click', () => {
+      bannerDismissedSig = sig;
+      banner.hidden = true;
+    });
+    banner.appendChild(close);
   } else if (externalCount > 0) {
+    if (bannerDismissedSig === sig) {
+      banner.hidden = true;
+      return;
+    }
     banner.hidden = false;
     banner.innerHTML = '';
     banner.appendChild(el('span', '', `有 ${externalCount} 个账号正被外部进程占用，本应用只能看不能控。`));
   } else if (snapshot.error) {
+    bannerDismissedSig = null;
     banner.hidden = false;
   } else {
+    bannerDismissedSig = null;
     banner.hidden = true;
   }
 }
@@ -138,6 +167,7 @@ const LOGIN_LABEL = {
 };
 
 function statusOf(acc) {
+  if (acc.running && acc.external && acc.loginState === 'logged_in') return { cls: 'on', text: '在线·外部' };
   if (acc.running && acc.loginState && LOGIN_LABEL[acc.loginState]) return LOGIN_LABEL[acc.loginState];
   if (acc.running && acc.external) return { cls: 'warn', text: '外部实例' };
   if (acc.running) return { cls: 'on', text: acc.starting ? '启动中' : '运行中' };
@@ -220,8 +250,12 @@ function renderCards(snapshot) {
       startBtn.addEventListener('click', async () => {
         startBtn.disabled = true;
         if (acc.external) {
-          await window.nap.stop(acc.uin);
-          await new Promise((r) => setTimeout(r, 1500));
+          startBtn.textContent = '正在停…';
+          const r = await window.nap.takeover(acc.uin);
+          if (!r.ok) toast(r.message || '接管失败', 'bad');
+          else toast(`已接管 ${acc.uin}（supervisor 那边整个退出了，别的号要一起重新拉）`, 'ok');
+          setTimeout(refreshState, 800);
+          return;
         }
         const r = await window.nap.start(acc.uin);
         if (!r.ok) toast(r.message || '启动失败', 'bad');

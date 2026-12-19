@@ -407,16 +407,54 @@ function stopAccount(uin, { quiet = false } = {}) {
 
 async function restartAccount(uin) {
   stopAccount(uin);
-  await sleep(1200);
+  // 先等自己拉起来的那个进程真的退出，别拿着“已经在跑”回去。
+  const st = ensureRuntime(uin);
   let guard = 0;
-  while (foreignOwner(uin) && guard < 12) {
-    await sleep(500);
+  while (st.child && st.child.exitCode === null && guard < 40) {
+    await sleep(400);
+    guard += 1;
+  }
+  if (st.child && st.child.exitCode === null) {
+    return { ok: false, message: '旧进程 16 秒还没退，先点「停止」再手动启动' };
+  }
+  while (foreignOwner(uin) && guard < 70) {
+    await sleep(400);
     guard += 1;
   }
   return startAccount(uin);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 接管前先把话说清：supervisor 和它托着的号必须整体退干净，桌面端才动手。
+ * 只发一次停止哨兵，不停重试；每 500ms 看一次 supervisor.json 和 runtime.json。
+ */
+async function stopEverythingAndWait(timeoutMs = 30000) {
+  const info = supervisorInfo();
+  if (info.alive) {
+    spawn(settings.nodePath, [cliPath(), '--data-dir', settings.dataDir, '--no-interactive', 'stop'], {
+      cwd: settings.appDir,
+      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+  }
+  const began = Date.now();
+  let lastForeign = null;
+  while (Date.now() - began < timeoutMs) {
+    await sleep(500);
+    const supAlive = supervisorInfo().alive;
+    lastForeign = collectState().accounts.find((a) => a.external && a.running) ?? null;
+    if (!supAlive && !lastForeign) return { ok: true, stoppedSupervisor: Boolean(info.alive) };
+  }
+  return {
+    ok: false,
+    message: lastForeign
+      ? `${lastForeign.uin} 还被占用（进程 ${lastForeign.pid ?? '未知'}），${Math.round(timeoutMs / 1000)} 秒内没退干净`
+      : `supervisor ${info.pid ?? ''} ${Math.round(timeoutMs / 1000)} 秒内没退干净，可能有残留 node 进程`,
+  };
+}
 
 // ── 开机启动 / 开机拉账号 ─────────────────────────────────────────────────────
 
@@ -448,6 +486,14 @@ function supervisorInfo() {
 function startSupervisor() {
   const info = supervisorInfo();
   if (info.alive) return { ok: true, already: true, pid: info.pid };
+  const ownRunning = collectState().accounts.filter((a) => a.ownedByApp && a.running);
+  if (ownRunning.length) {
+    return {
+      ok: false,
+      code: 'APP_OWNS_ACCOUNTS',
+      message: `桌面端正在自己管 ${ownRunning.map((a) => a.uin).join('、')}，先把它们停掉再交给 supervisor`,
+    };
+  }
   if (!fs.existsSync(settings.nodePath)) return { ok: false, message: `找不到 Node 运行时：${settings.nodePath}` };
   if (!fs.existsSync(cliPath())) return { ok: false, message: `找不到 Napuketto 命令行入口：${cliPath()}` };
   const child = spawn(settings.nodePath, [cliPath(), '--data-dir', settings.dataDir, '--no-interactive'], {
@@ -963,6 +1009,22 @@ ipcMain.handle('acc:start', (_e, uin) => startAccount(String(uin)));
 ipcMain.handle('acc:stop', (_e, uin) => stopAccount(String(uin)));
 ipcMain.handle('acc:restart', async (_e, uin) => restartAccount(String(uin)));
 
+/** 接管单个号：让 supervisor 整体退出，再由桌面端自己拉起这一个。 */
+ipcMain.handle('acc:takeover', async (_e, uin) => {
+  const cleared = await stopEverythingAndWait();
+  if (!cleared.ok) return cleared;
+  return startAccount(String(uin));
+});
+
+/** 接管全部：同样先整体退出，再把 enabled 的号逐个拉起来。 */
+ipcMain.handle('accs:takeoverAll', async () => {
+  const cleared = await stopEverythingAndWait();
+  if (!cleared.ok) return { ok: false, message: cleared.message, results: [] };
+  const uins = enabledUins().length ? enabledUins() : collectState().accounts.map((a) => a.uin);
+  const results = uins.map((uin) => ({ uin, ...startAccount(uin) }));
+  return { ok: results.some((r) => r.ok), results };
+});
+
 ipcMain.handle('accs:startAll', (_e, uins) => {
   const targets = Array.isArray(uins) && uins.length ? uins : collectState().accounts.map((a) => a.uin);
   return targets.map((uin) => ({ uin, ...startAccount(String(uin)) }));
@@ -1343,9 +1405,28 @@ if (!gotLock) {
     });
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    // 本条只管“桌面端自己拉起的号”：supervisor 托管的号不归桌面端，退出不影响它们。
+    // 不收拾自己拉起的号的话，程序一退它们就成孤儿，下次启动又会被当成外部实例，两边打架。
+    const own = collectState().accounts.filter((a) => a.ownedByApp && a.running);
+    if (!quitting && own.length) {
+      event.preventDefault();
+      quitting = true;
+      (async () => {
+        for (const acc of own) {
+          stopAccount(acc.uin, { quiet: true });
+        }
+        const began = Date.now();
+        while (Date.now() - began < 12000) {
+          await sleep(400);
+          const alive = collectState().accounts.filter((a) => a.ownedByApp && a.running);
+          if (!alive.length) break;
+        }
+        app.exit(0);
+      })();
+      return;
+    }
     quitting = true;
-    // 关窗口不等于停账号：Napuketto 继续在后台跑，跟 NapCat 的行为一致。
   });
 
   app.on('window-all-closed', () => {

@@ -142,6 +142,8 @@ main { flex: 1; min-height: 0; position: relative; }
   align-items: center;
 }
 .banner button { margin-left: auto; }
+.banner button + button { margin-left: 4px; }
+.banner .banner-close { padding: 2px 8px; font-size: 14px; line-height: 1; }
 
 /* ── 账号卡片 ── */
 .accounts {

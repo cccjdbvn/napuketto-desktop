@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('nap', {
   restart: (uin) => ipcRenderer.invoke('acc:restart', uin),
   startAll: (uins) => ipcRenderer.invoke('accs:startAll', uins),
   stopAll: (uins) => ipcRenderer.invoke('accs:stopAll', uins),
+  takeover: (uin) => ipcRenderer.invoke('acc:takeover', uin),
+  takeoverAll: () => ipcRenderer.invoke('accs:takeoverAll'),
 
   logs: (opts) => ipcRenderer.invoke('logs:get', opts),
   bootstrapLogs: (opts) => ipcRenderer.invoke('logs:bootstrap', opts),
