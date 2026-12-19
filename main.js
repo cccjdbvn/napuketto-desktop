@@ -288,6 +288,16 @@ function startAccount(uin) {
   if (st.child && st.child.exitCode === null) {
     return { ok: false, message: '这个账号的进程已经在跑了' };
   }
+  // supervisor 在的时候账号归它托管，桌面端再起一份会互相顶掉（同一个号会反复掉线重登）。
+  const sup = supervisorInfo();
+  if (sup.alive) {
+    return {
+      ok: false,
+      code: 'SUPERVISOR_ACTIVE',
+      message: `Napuketto supervisor（PID ${sup.pid}）正在托管账号，桌面端不另外起。要自己管就先点「停止 Napuketto」`,
+      pid: sup.pid,
+    };
+  }
   const foreign = foreignOwner(uin);
   if (foreign) {
     return {
