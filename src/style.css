@@ -446,6 +446,21 @@ main { flex: 1; min-height: 0; position: relative; }
 }
 .qr-wrap img { width: 100%; height: 100%; image-rendering: pixelated; object-fit: contain; }
 
+/* 多个号同时要扫码：并排摆，登录成功的那张自己消失 */
+.qr-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: center;
+  max-width: 96vw;
+  max-height: 92vh;
+  overflow: auto;
+  padding: 8px;
+}
+.qr-card { width: 300px; padding: 18px; }
+.qr-card .qr-wrap { width: 210px; height: 210px; }
+
 /* ── 提示 ── */
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 80; }
 .toast {

@@ -25,7 +25,6 @@ const state = {
   logSearch: '',
   autoscroll: true,
   rawLoaded: false,
-  currentQrUin: null,
 };
 
 // ── 小工具 ────────────────────────────────────────────────────────────────────
@@ -91,6 +90,12 @@ function applyState(snapshot) {
   renderBanner(snapshot);
   renderCards(snapshot);
   syncActionAccounts(snapshot);
+  // 登录已经成功的号，二维码卡片别继续挂着（事件丢了也能收）。
+  for (const uin of [...qrCards.keys()]) {
+    const acc = (snapshot.accounts ?? []).find((a) => a.uin === uin);
+    if (!acc) closeQr(uin);
+    else if (acc.loginState === 'logged_in') closeQr(uin);
+  }
   if ($('#panel-settings').classList.contains('active')) renderLaunchAccounts(snapshot);
 }
 
@@ -286,37 +291,65 @@ function renderCards(snapshot) {
 
 // ── 二维码弹窗 ────────────────────────────────────────────────────────────────
 
-function showQr(uin, dataUrl) {
-  state.currentQrUin = uin;
-  $('#qr-title').textContent = `${uin} 扫码登录`;
-  $('#qr-img').src = dataUrl;
-  $('#qr-modal').hidden = false;
+// 一个号一张卡，多个号同时要扫码就并排摆开；登录成功或码过期自己消失。
+const qrCards = new Map();
+const QR_MAX_AGE_MS = 5 * 60 * 1000;
+
+function renderQrStack() {
+  const modal = $('#qr-modal');
+  modal.hidden = qrCards.size === 0;
 }
 
-$('#qr-close').addEventListener('click', () => {
-  $('#qr-modal').hidden = true;
-  state.currentQrUin = null;
-});
-$('#qr-modal').addEventListener('click', (e) => {
-  if (e.target.id === 'qr-modal') {
-    $('#qr-modal').hidden = true;
-    state.currentQrUin = null;
+function showQr(uin, dataUrl) {
+  const stack = $('#qr-stack');
+  let entry = qrCards.get(uin);
+  if (!entry) {
+    const card = el('div', 'modal-card qr-card');
+    const close = el('button', 'modal-close', '×');
+    close.addEventListener('click', () => closeQr(uin));
+    card.appendChild(close);
+    card.appendChild(el('h3', '', `${uin} 扫码登录`));
+    card.appendChild(el('p', 'hint', '用手机 QQ 扫这个码。登录成功后这张卡会自动消失。'));
+    const wrap = el('div', 'qr-wrap');
+    const img = document.createElement('img');
+    img.alt = `${uin} 的登录二维码`;
+    wrap.appendChild(img);
+    card.appendChild(wrap);
+    const open = el('button', 'btn ghost', '打开二维码文件所在目录');
+    open.addEventListener('click', () => window.nap.openPath('data'));
+    card.appendChild(open);
+    stack.appendChild(card);
+    entry = { card, img, addedAt: Date.now() };
+    qrCards.set(uin, entry);
   }
-});
-$('#qr-open-file').addEventListener('click', () => {
-  if (state.currentQrUin) window.nap.openPath('data');
-});
+  entry.img.src = dataUrl;
+  entry.addedAt = Date.now();
+  renderQrStack();
+}
+
+function closeQr(uin) {
+  const entry = qrCards.get(uin);
+  if (!entry) return;
+  entry.card.remove();
+  qrCards.delete(uin);
+  renderQrStack();
+}
+
+// 兜底：码五分钟没人扫就自己收起，卡片上的「二维码」按钮还能重新叫出来。
+setInterval(() => {
+  const now = Date.now();
+  for (const [uin, entry] of qrCards) {
+    if (now - entry.addedAt > QR_MAX_AGE_MS) closeQr(uin);
+  }
+}, 30000);
 
 window.nap.onQr(({ uin, dataUrl }) => {
-  if (state.currentQrUin === uin || $('#qr-modal').hidden) showQr(uin, dataUrl);
+  showQr(uin, dataUrl);
   toast(`${uin} 需要扫码登录，二维码已弹出`);
 });
 
 window.nap.onQrCleared(({ uin }) => {
-  if (state.currentQrUin === uin) {
-    $('#qr-modal').hidden = true;
-    state.currentQrUin = null;
-  }
+  closeQr(uin);
   toast(`${uin} 登录成功`, 'ok');
   refreshState();
 });
