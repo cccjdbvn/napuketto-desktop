@@ -212,6 +212,7 @@ main { flex: 1; min-height: 0; position: relative; }
   color: var(--text-dim);
 }
 .tag.ok { color: #a9f0d0; border-color: #1e4b3a; }
+.tag.warn { color: #ffd9a0; border-color: #4d4322; }
 .tag.off { color: #6b768c; text-decoration: line-through; }
 
 .card-actions { display: flex; gap: 8px; margin-top: 14px; }
@@ -460,6 +461,7 @@ main { flex: 1; min-height: 0; position: relative; }
   max-width: 380px;
 }
 .toast.ok { border-left-color: var(--green); }
+.toast.warn { border-left-color: var(--amber); }
 .toast.bad { border-left-color: var(--red); }
 @keyframes slidein { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 

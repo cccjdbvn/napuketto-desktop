@@ -41,12 +41,22 @@ let settings = loadSettings();
 const cliPath = () => path.join(settings.appDir, 'node_modules', '@napuketto', 'cli', 'dist', 'index.mjs');
 const accountDir = (uin) => path.join(settings.dataDir, uin);
 const qrPngPath = (uin) => path.join(accountDir(uin), 'cache', 'qr', 'qrcode.png');
+const accountLogPath = (uin) => path.join(accountDir(uin), 'logs', 'napuketto.log');
 const runtimeJsonPath = (uin) => path.join(accountDir(uin), 'runtime.json');
 const instanceLockPath = (uin) => path.join(accountDir(uin), 'instance.lock');
 
+// 应用启动时刻：比这更早的二维码文件一律当旧码，不弹窗。
+const APP_STARTED_AT = Date.now();
+// 二维码有效期约两分钟，启动时正在登录的号也能认出它的码。
+const QR_FRESH_MS = 120000;
+
 // ── 进程管理 ──────────────────────────────────────────────────────────────────
 
-/** uin -> { child, startingAt, stopping, exitCode, logs: [], qrStamp: 0, qrDataUrl: null } */
+/**
+ * uin -> { child, startingAt, stopping, exitCode, logs: [],
+ *          qrStamp, qrDataUrl, qrSeenAt,
+ *          loginState, loginStateAt, wasLoggedIn, logOffset, logRemainder }
+ */
 const runtime = new Map();
 const MAX_LOG_LINES = 3000;
 
@@ -64,6 +74,12 @@ function ensureRuntime(uin) {
       logs: [],
       qrStamp: 0,
       qrDataUrl: null,
+      qrSeenAt: 0,
+      loginState: 'unknown',
+      loginStateAt: 0,
+      wasLoggedIn: false,
+      logOffset: -1,
+      logRemainder: '',
     });
   }
   return runtime.get(uin);
@@ -144,6 +160,123 @@ function accountProcessArgs(uin) {
   return [cliPath(), '-q', uin, '--data-dir', settings.dataDir, '--no-interactive'];
 }
 
+// ── 登录状态跟踪（读账号日志，谁起的进程都管用）──────────────────────────────
+
+const LOGIN_STATES = ['waiting_scan', 'scanned', 'logged_in', 'failed'];
+
+function setLoginState(uin, next, { silent = false } = {}) {
+  const st = ensureRuntime(uin);
+  const prev = st.loginState;
+  if (prev === next) return;
+  st.loginState = next;
+  st.loginStateAt = Date.now();
+  if (next === 'logged_in') {
+    st.wasLoggedIn = true;
+    st.qrDataUrl = null;
+  }
+  if (silent) return;
+  if (next === 'logged_in') broadcast('qr:cleared', { uin, reason: 'logged_in' });
+  dispatchLoginEvent(uin, next, prev);
+}
+
+function dispatchLoginEvent(uin, next, prev) {
+  const relogin = next === 'waiting_scan' && (prev === 'logged_in' || prev === 'failed');
+  broadcast('login:state', { uin, state: next, prev, relogin });
+  broadcast('state:changed', collectState());
+}
+
+/** 从日志尾部推出当前登录态（应用刚起来时用，不触发弹窗）。 */
+function seedLoginState(uin) {
+  const st = ensureRuntime(uin);
+  const file = accountLogPath(uin);
+  let buf;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const len = Math.min(size, 65536);
+      const tmp = Buffer.alloc(len);
+      fs.readSync(fd, tmp, 0, len, size - len);
+      buf = tmp.toString('utf8');
+      st.logOffset = size;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    st.logOffset = -1;
+    return;
+  }
+  let last = null;
+  for (const line of buf.split('\n')) {
+    if (!line.trim().startsWith('{')) continue;
+    try {
+      const o = JSON.parse(line);
+      if (typeof o.state === 'string' && LOGIN_STATES.includes(o.state)) last = o.state;
+    } catch {
+      /* 半截行忽略 */
+    }
+  }
+  if (last) setLoginState(uin, last, { silent: true });
+}
+
+/** 增量读账号日志，抓 QR 登录状态变化。 */
+function drainAccountLog(uin) {
+  const st = ensureRuntime(uin);
+  const file = accountLogPath(uin);
+  if (st.logOffset < 0) {
+    seedLoginState(uin);
+    return;
+  }
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return;
+  }
+  if (!stat.isFile()) return;
+  if (stat.size < st.logOffset) {
+    // 文件被截断或重建：重新对齐尾部，别把旧状态当新事件。
+    seedLoginState(uin);
+    return;
+  }
+  if (stat.size === st.logOffset) return;
+
+  let chunk = '';
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const len = stat.size - st.logOffset;
+      const tmp = Buffer.alloc(len);
+      fs.readSync(fd, tmp, 0, len, st.logOffset);
+      chunk = tmp.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return;
+  }
+  st.logOffset = stat.size;
+
+  const text = st.logRemainder + chunk;
+  const lines = text.split('\n');
+  st.logRemainder = lines.pop() ?? '';
+  if (st.logRemainder.length > 65536) st.logRemainder = '';
+
+  for (const line of lines) {
+    if (!line.trim().startsWith('{')) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!o || typeof o.state !== 'string') continue;
+    if (!LOGIN_STATES.includes(o.state)) continue;
+    if (String(o.account ?? uin) !== String(uin)) continue;
+    setLoginState(uin, o.state);
+  }
+}
+
 function startAccount(uin) {
   const st = ensureRuntime(uin);
   if (st.child && st.child.exitCode === null) {
@@ -178,6 +311,10 @@ function startAccount(uin) {
   st.exitCode = null;
   st.qrStamp = 0;
   st.qrDataUrl = null;
+  st.qrSeenAt = 0;
+  st.logOffset = -1;
+  st.logRemainder = '';
+  setLoginState(uin, 'starting', { silent: true });
 
   attachLineReader(child.stdout, uin);
   attachLineReader(child.stderr, uin);
@@ -194,6 +331,9 @@ function startAccount(uin) {
     st.child = null;
     st.startingAt = 0;
     st.stopping = false;
+    st.logOffset = -1;
+    st.logRemainder = '';
+    setLoginState(uin, 'stopped', { silent: true });
     pushLog(uin, `[${nowTime()}] INFO (desktop/${process.pid}): 子进程已退出 code=${code} signal=${signal ?? '-'}`);
     broadcast('state:changed', collectState());
   });
@@ -399,6 +539,8 @@ function collectState() {
       startedAt: rt?.startedAt ?? null,
       stopping: st.stopping,
       starting: ownRunning && Date.now() - st.startingAt < 8000,
+      loginState: st.loginState,
+      loginStateAt: st.loginStateAt || null,
       qrAvailable: Boolean(st.qrDataUrl),
       lastExitCode: st.exitCode,
     };
@@ -415,26 +557,45 @@ function collectState() {
 // ── 二维码轮询 ────────────────────────────────────────────────────────────────
 
 function pollQr() {
-  const state = collectState();
-  for (const acc of state.accounts) {
-    const st = ensureRuntime(acc.uin);
-    const file = qrPngPath(acc.uin);
+  let accounts = [];
+  try {
+    accounts = normalizeAccounts(parseConfig(readConfigRaw()).doc);
+  } catch {
+    return;
+  }
+  for (const acc of accounts) {
+    const uin = String(acc.uin ?? '');
+    if (uin === '') continue;
+    const st = ensureRuntime(uin);
+
+    // 登录状态：读账号自己的日志，所以 supervisor / 外部实例起的号也能跟。
+    drainAccountLog(uin);
+
+    const file = qrPngPath(uin);
     let stat = null;
     try {
       stat = fs.statSync(file);
     } catch {
       continue;
     }
+    if (stat.size === 0) continue;
     if (stat.mtimeMs === st.qrStamp) continue;
-    // 旧的二维码文件不算：只有在这次启动之后写进来的才提示扫码。
-    if (st.startingAt && stat.mtimeMs < st.startingAt - 1000) continue;
-    if (!st.child) continue;
+    // 太旧的码不弹：应用启动两分钟以前写进来的一律当历史文件。
+    if (stat.mtimeMs < APP_STARTED_AT - QR_FRESH_MS) continue;
+    if (st.loginState === 'logged_in') continue;
+
     st.qrStamp = stat.mtimeMs;
     try {
       const buf = fs.readFileSync(file);
       if (buf.length === 0) continue;
+      const prev = st.loginState;
       st.qrDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
-      broadcast('qr:available', { uin: acc.uin, dataUrl: st.qrDataUrl, stamp: st.qrStamp });
+      st.qrSeenAt = Date.now();
+      // 之前是在线的号又出码，说明掉线要重登，走带 relogin 标记的那条路。
+      if (prev === 'logged_in') setLoginState(uin, 'waiting_scan');
+      else setLoginState(uin, 'waiting_scan', { silent: true });
+      broadcast('qr:available', { uin, dataUrl: st.qrDataUrl, stamp: st.qrStamp });
+      broadcast('state:changed', collectState());
     } catch {
       /* 正在写，下一次再读 */
     }

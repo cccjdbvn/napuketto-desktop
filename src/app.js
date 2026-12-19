@@ -122,7 +122,16 @@ function renderBanner(snapshot) {
   }
 }
 
+const LOGIN_LABEL = {
+  starting: { cls: 'warn', text: '登录中' },
+  waiting_scan: { cls: 'warn', text: '等待扫码' },
+  scanned: { cls: 'warn', text: '已扫码' },
+  failed: { cls: 'warn', text: '登录失败' },
+  logged_in: { cls: 'on', text: '在线' },
+};
+
 function statusOf(acc) {
+  if (acc.running && acc.loginState && LOGIN_LABEL[acc.loginState]) return LOGIN_LABEL[acc.loginState];
   if (acc.running && acc.external) return { cls: 'warn', text: '外部实例' };
   if (acc.running) return { cls: 'on', text: acc.starting ? '启动中' : '运行中' };
   if (acc.stopping) return { cls: 'warn', text: '停止中' };
@@ -131,6 +140,8 @@ function statusOf(acc) {
   }
   return { cls: 'off', text: '已停止' };
 }
+
+const QR_STATES = ['waiting_scan', 'scanned', 'failed'];
 
 function renderCards(snapshot) {
   const wrap = $('#accounts');
@@ -172,7 +183,10 @@ function renderCards(snapshot) {
     } else {
       chips.appendChild(el('span', 'tag off', 'OneBot 11 未启用'));
     }
-    if (acc.qrAvailable) chips.appendChild(el('span', 'tag ok', '等待扫码'));
+    if (acc.loginState === 'waiting_scan') chips.appendChild(el('span', 'tag warn', '等待扫码'));
+    else if (acc.loginState === 'scanned') chips.appendChild(el('span', 'tag ok', '已扫码，等确认'));
+    else if (acc.loginState === 'failed') chips.appendChild(el('span', 'tag warn', '登录失败'));
+    else if (acc.loginState === 'logged_in') chips.appendChild(el('span', 'tag ok', '已登录'));
     card.appendChild(chips);
 
     const actions = el('div', 'card-actions');
@@ -210,7 +224,7 @@ function renderCards(snapshot) {
     });
     actions.appendChild(restartBtn);
 
-    if (acc.qrAvailable) {
+    if (acc.qrAvailable || QR_STATES.includes(acc.loginState)) {
       const qrBtn = el('button', 'btn ghost small', '二维码');
       qrBtn.addEventListener('click', async () => {
         const r = await window.nap.qr(acc.uin);
@@ -271,10 +285,23 @@ $('#qr-open-file').addEventListener('click', () => {
 });
 
 window.nap.onQr(({ uin, dataUrl }) => {
-  const acc = (state.snapshot?.accounts ?? []).find((a) => a.uin === uin);
-  const name = acc ? uin : uin;
   if (state.currentQrUin === uin || $('#qr-modal').hidden) showQr(uin, dataUrl);
-  toast(`${name} 需要扫码登录，二维码已弹出`);
+  toast(`${uin} 需要扫码登录，二维码已弹出`);
+});
+
+window.nap.onQrCleared(({ uin }) => {
+  if (state.currentQrUin === uin) {
+    $('#qr-modal').hidden = true;
+    state.currentQrUin = null;
+  }
+  toast(`${uin} 登录成功`, 'ok');
+  refreshState();
+});
+
+window.nap.onLoginState(({ uin, state: next, relogin }) => {
+  if (relogin) toast(`${uin} 掉线了，正在重新登录，二维码马上弹出`, 'warn');
+  if (next === 'failed') toast(`${uin} 登录失败或二维码过期`, 'bad');
+  refreshState();
 });
 
 // ── 日志 ──────────────────────────────────────────────────────────────────────

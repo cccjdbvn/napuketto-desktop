@@ -34,4 +34,6 @@ contextBridge.exposeInMainWorld('nap', {
   onState: (cb) => ipcRenderer.on('state:changed', (_e, payload) => cb(payload)),
   onLog: (cb) => ipcRenderer.on('log:line', (_e, payload) => cb(payload)),
   onQr: (cb) => ipcRenderer.on('qr:available', (_e, payload) => cb(payload)),
+  onQrCleared: (cb) => ipcRenderer.on('qr:cleared', (_e, payload) => cb(payload)),
+  onLoginState: (cb) => ipcRenderer.on('login:state', (_e, payload) => cb(payload)),
 });
