@@ -1025,6 +1025,8 @@ async function loadLaunchSettings() {
   const info = await window.nap.launchInfo();
   $('#set-launch-at-login').checked = Boolean(info.launchAtLogin);
   $('#set-supervisor-on-launch').checked = Boolean(info.startSupervisorOnLaunch);
+  const closePref = await window.nap.closePref();
+  $('#set-minimize-to-tray').checked = Boolean(closePref.minimizeToTrayOnClose);
   const sup = info.supervisor ?? {};
   $('#set-supervisor-state').textContent = sup.alive
     ? `Napuketto 状态：正在运行，supervisor PID ${sup.pid}，托管 ${(sup.accounts ?? []).length} 个号`
@@ -1050,6 +1052,18 @@ $('#set-supervisor-on-launch').addEventListener('change', async (e) => {
   if (!r.ok) return toast(r.message || '设置失败', 'bad');
   toast(r.startSupervisorOnLaunch ? '桌面端启动时会一起拉起 Napuketto' : '桌面端不再自动拉起 Napuketto', 'ok');
   loadLaunchSettings();
+});
+
+$('#set-minimize-to-tray').addEventListener('change', async (e) => {
+  const r = await window.nap.setMinimizeToTray(e.target.checked);
+  if (!r.ok) {
+    e.target.checked = !e.target.checked;
+    return toast(r.message || '设置失败', 'bad');
+  }
+  toast(
+    r.minimizeToTrayOnClose ? '点关闭只收进托盘，程序继续在后台跑' : '点关闭会直接退出程序',
+    r.minimizeToTrayOnClose ? 'ok' : 'warn',
+  );
 });
 
 $('#btn-sup-start').addEventListener('click', async () => {

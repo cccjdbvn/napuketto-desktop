@@ -40,9 +40,18 @@ set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
 node node_modules/electron/install.js
 ```
 
-关窗口只是收进托盘，账号继续在后台跑。要彻底退出用托盘菜单里的「退出」。
+关窗口默认只是收进托盘，账号继续在后台跑。要彻底退出用托盘菜单里的「退出」，或者把「关窗行为」里的开关关掉，之后点 × 就直接退出。
 
 ## 功能
+
+### 关窗行为
+
+设置页里有一个「点关闭时收进托盘，不退出程序」的开关：
+
+- **开着（默认）**：点窗口右上角的 × 只是把窗口藏起来，托盘图标点一下就能叫回来，账号不受影响
+- **关掉**：点 × 直接退出桌面端，托盘图标一起消失
+
+这个选择会写进 `settings.json` 的 `minimizeToTrayOnClose`，下次启动照样生效。
 
 ### 概览
 
@@ -130,6 +139,7 @@ node node_modules/electron/install.js
 | `configFile` | `napuketto.toml` 的绝对路径 |
 | `launchAtLogin` | 开机自动启动桌面端（界面上改，也会同步写注册表） |
 | `startSupervisorOnLaunch` | 桌面端启动时是否连带拉起 Napuketto supervisor |
+| `minimizeToTrayOnClose` | 点关闭按钮时收进托盘（`false` 表示直接退出） |
 
 ## 开发
 

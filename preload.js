@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('nap', {
   stopSupervisor: () => ipcRenderer.invoke('launch:stopSupervisor'),
   onAutoStart: (cb) => ipcRenderer.on('launch:autoStart', (_e, payload) => cb(payload)),
 
+  closePref: () => ipcRenderer.invoke('win:getClosePref'),
+  setMinimizeToTray: (enabled) => ipcRenderer.invoke('win:setClosePref', enabled),
+
   onState: (cb) => ipcRenderer.on('state:changed', (_e, payload) => cb(payload)),
   onLog: (cb) => ipcRenderer.on('log:line', (_e, payload) => cb(payload)),
   onQr: (cb) => ipcRenderer.on('qr:available', (_e, payload) => cb(payload)),

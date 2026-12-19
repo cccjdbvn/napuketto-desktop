@@ -25,6 +25,8 @@ const DEFAULT_SETTINGS = {
   launchAtLogin: false,
   // 桌面应用起来时顺带拉起 Napuketto supervisor（账号由它托管）。
   startSupervisorOnLaunch: false,
+  // 点窗口的关闭按钮时收进托盘，而不是退出。
+  minimizeToTrayOnClose: true,
 };
 
 function loadSettings() {
@@ -843,6 +845,12 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('close', (event) => {
     if (quitting) return;
+    // 关掉「关窗收进托盘」时，点关闭就真的退出。
+    if (settings.minimizeToTrayOnClose === false) {
+      quitting = true;
+      app.quit();
+      return;
+    }
     event.preventDefault();
     mainWindow.hide();
   });
@@ -912,6 +920,14 @@ ipcMain.handle('launch:setSupervisor', (_e, enabled) => {
   settings.startSupervisorOnLaunch = Boolean(enabled);
   saveSettings(settings);
   return { ok: true, startSupervisorOnLaunch: settings.startSupervisorOnLaunch };
+});
+
+ipcMain.handle('win:getClosePref', () => ({ minimizeToTrayOnClose: settings.minimizeToTrayOnClose !== false }));
+
+ipcMain.handle('win:setClosePref', (_e, enabled) => {
+  settings.minimizeToTrayOnClose = Boolean(enabled);
+  saveSettings(settings);
+  return { ok: true, minimizeToTrayOnClose: settings.minimizeToTrayOnClose };
 });
 
 ipcMain.handle('launch:startSupervisor', () => startSupervisor());
